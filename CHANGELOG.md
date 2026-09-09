@@ -1,5 +1,10 @@
 # Release Notes for Translation CSV Export
 
+## 1.0.1 - 2026-09-09
+
+### Fixed
+- Declared `phpoffice/phpspreadsheet` and `moneyphp/money` as explicit dependencies instead of relying on Craft's, and require Craft CMS 5.9+, the first release that ships PhpSpreadsheet.
+
 ## 1.0.0 - 2026-09-03
 
 ### Added

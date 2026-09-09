@@ -2,7 +2,7 @@
     "name": "manonkindt/craft-csv-export",
     "description": "A simple translation workflow for Craft CMS: export translatable content to Excel, import the translations safely. Plus a flat, one-column-per-field CSV export.",
     "type": "craft-plugin",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "keywords": [
         "craft",
         "cms",
@@ -27,7 +27,9 @@
     },
     "require": {
         "php": "^8.2",
-        "craftcms/cms": "^5.0.0"
+        "craftcms/cms": "^5.9.0",
+        "phpoffice/phpspreadsheet": "^5.3",
+        "moneyphp/money": "^4.0"
     },
     "minimum-stability": "dev",
     "prefer-stable": true,

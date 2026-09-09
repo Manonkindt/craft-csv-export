@@ -6,7 +6,7 @@ The plugin is built for **translating existing content**. It only exports what c
 
 ## Requirements
 
-- Craft CMS 5.0 or later
+- Craft CMS 5.9 or later
 - PHP 8.2 or later
 - For the translation workflow: a multi-site installation (one site per language)
 
