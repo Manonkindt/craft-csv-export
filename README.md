@@ -27,19 +27,24 @@ Go to **Entries**, filter the entries you want translated and click **Export…*
 
 You get an `.xlsx` workbook with:
 
-- a **READ ME** sheet with instructions for the translator, in the language of your control panel and in English;
+- a **READ ME** sheet with instructions for the translator, in English followed by Dutch, French and German;
 - **one sheet per site**, named after the site handle (`nl`, `fr`, `en`, …). The first sheet is the source language. Every sheet has the same rows (one per entry) and the same columns.
+
+The visible header shows readable labels built from block type and field names, such as **Tekstblok Titel** or **Hero Tekst 2**. A hidden first row holds the technical column keys the import needs; translators never have to look at it.
 
 Only translatable content is included:
 
-| Content | Columns |
+| Content | What the translator sees |
 | --- | --- |
-| Entry title (when the entry type's title is translatable) | `title` |
-| Plain Text, CKEditor, Redactor, Vizy fields set to a translatable translation method | `fieldHandle` |
-| Matrix, Neo and Content Block blocks | `blocks[1].id`, `blocks[1].title`, `blocks[1].text`, `blocks[2].id`, … |
-| SEO Fields, SEOmatic, Ether SEO | `seo.metaTitle`, `seo.metaDescription`, `seo.socialTitle`, `seo.socialDescription` (SEOmatic and Ether SEO also `seo.twitterTitle`, `seo.twitterDescription`) |
+| Entry title (when the entry type's title is translatable) | One column |
+| Plain Text fields set to a translatable translation method | One column |
+| Rich text (CKEditor, Redactor, Vizy) | **One column per text segment, without HTML tags.** Each heading, paragraph or styled `<span>` becomes its own cell; lines of the same style separated by `<br>` stay together in one cell. Inline formatting such as `<strong>` or links stays visible inside the text so it can be kept in place. |
+| Entries embedded in CKEditor (buttons, columns, …) | Their fields, like any block |
+| Matrix, Neo and Content Block blocks | Their translatable fields, nested as deep as needed |
+| Hyper link fields | The link text |
+| SEO Fields, SEOmatic, Ether SEO | Meta title, meta description, social title and description |
 
-Relations, assets, dates, numbers, options, lightswitches, images and non-translatable fields are left out on purpose. The `id` columns identify the entries and blocks and must stay untouched.
+Relations, assets, dates, numbers, options, lightswitches, images and non-translatable fields are left out on purpose. The `id` column identifies the entries and must stay untouched.
 
 ### 2. Translate
 
@@ -56,7 +61,7 @@ A single-language `.csv` (for example from the flat export below) can be importe
 ### Safe by default
 
 - The **source language is never modified**.
-- Only **existing entries and blocks** in the **corresponding site** are written. The plugin never creates or deletes entries or blocks.
+- Only **existing entries and blocks** in the **corresponding site** are written. The plugin never creates or deletes entries or blocks. Blocks are matched on their position and block type; text segments on their position in the HTML, so the HTML structure of the target language is kept and only the texts change.
 - Only translatable, textual fields and titles are written. Non-translatable and unsupported fields are skipped and reported.
 - **Empty cells are ignored**, so nothing is ever cleared.
 - **Existing translations are preserved**: a cell is only written when the target field is still empty or still identical to the source text. Enable **Overwrite existing translations** to write every non-empty cell.

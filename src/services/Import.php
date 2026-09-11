@@ -36,6 +36,7 @@ class Import extends Component
     public const SKIP_UNSUPPORTED = 'unsupported';
     public const SKIP_UNKNOWN_FIELD = 'unknown-field';
     public const SKIP_MISSING_NESTED = 'missing-nested';
+    public const SKIP_MISSING_SEGMENT = 'missing-segment';
 
     /**
      * Reads the file and works out what would change, without saving anything.
@@ -110,8 +111,17 @@ class Import extends Component
                     continue;
                 }
 
+                // Text segments of one field are put back together in a single pass
+                $segments = [];
                 foreach ($changes as $change) {
+                    if (($change['kind'] ?? null) === 'segment') {
+                        $segments[$change['handle']][(int)$change['segment'] - 1] = (string)$change['new'];
+                        continue;
+                    }
                     $this->setValue($element, $change);
+                }
+                foreach ($segments as $handle => $replacements) {
+                    $this->setSegments($element, $handle, $replacements);
                 }
 
                 try {
@@ -305,6 +315,9 @@ class Import extends Component
                 }
 
                 $descriptor = $this->resolve($target, $column, $nestedIds);
+                if ($descriptor === 'id') {
+                    continue;
+                }
                 if (is_string($descriptor)) {
                     $this->skip($result, $descriptor);
                     continue;
@@ -331,6 +344,7 @@ class Import extends Component
                     'kind' => $descriptor['kind'],
                     'handle' => $descriptor['handle'] ?? null,
                     'seoKey' => $descriptor['seoKey'] ?? null,
+                    'segment' => $descriptor['segment'] ?? null,
                     'old' => $descriptor['current'],
                     'new' => $new,
                 ];
@@ -360,61 +374,115 @@ class Import extends Component
     {
         $export = Plugin::getInstance()->export;
 
-        // Nested element column: handle[n].rest
-        if (preg_match('/^([^\[.]+)\[(\d+)\]\.(.+)$/', $column, $m)) {
-            [, $handle, $n, $rest] = $m;
-            $nested = $this->nestedElement($element, $handle, (int)$n, $nestedIds["{$handle}[$n]"] ?? null);
+        // First path segment: handle, optional [n] or [n:type], optional #segment, optional .rest
+        if (!preg_match('/^([^\[.#]+)(?:\[(\d+)(?::([A-Za-z0-9_-]+))?\])?(?:#(\d+))?(?:\.(.+))?$/', $column, $m)) {
+            return self::SKIP_UNKNOWN_FIELD;
+        }
+        $handle = $m[1];
+        $position = isset($m[2]) && $m[2] !== '' ? (int)$m[2] : null;
+        $type = isset($m[3]) && $m[3] !== '' ? $m[3] : null;
+        $segment = isset($m[4]) && $m[4] !== '' ? (int)$m[4] : null;
+        $rest = isset($m[5]) && $m[5] !== '' ? $m[5] : null;
+
+        // Nested element: Matrix/Neo block or entry embedded in a CKEditor field
+        if ($position !== null) {
+            if ($rest === null || $rest === 'id') {
+                return 'id';
+            }
+            $nested = $this->nestedElement($element, $handle, $position, $type, $nestedIds["{$handle}[$position]"] ?? null);
             if (!$nested) {
                 return self::SKIP_MISSING_NESTED;
             }
             return $this->resolve($nested, $rest, []);
         }
 
-        if ($column === 'title') {
+        if ($handle === 'title' && $rest === null && $segment === null) {
             if (!$element->getIsTitleTranslatable()) {
                 return self::SKIP_NOT_TRANSLATABLE;
             }
             return ['element' => $element, 'kind' => 'title', 'current' => (string)$element->title];
         }
 
-        $handle = $column;
-        $sub = null;
-        if (str_contains($column, '.')) {
-            [$handle, $sub] = explode('.', $column, 2);
-        }
-
         $field = $this->fieldByHandle($element, $handle);
         if (!$field) {
             return self::SKIP_UNKNOWN_FIELD;
         }
+        $value = $element->getFieldValue($handle);
+
+        // Content Block: single nested element (its own fields decide about translatability)
+        if ($rest !== null && $value instanceof ElementInterface) {
+            return $this->resolve($value, $rest, []);
+        }
+
         if (!$field->getIsTranslatable($element)) {
             return self::SKIP_NOT_TRANSLATABLE;
         }
-        $value = $element->getFieldValue($handle);
 
-        if ($sub !== null) {
-            // Content Block: single nested element
-            if ($value instanceof ElementInterface) {
-                return $this->resolve($value, $sub, []);
-            }
+        if ($rest !== null) {
             $seo = $export->seoColumns($value, $handle);
-            if ($seo === null || !array_key_exists($column, $seo)) {
+            if ($seo === null || !array_key_exists("$handle.$rest", $seo)) {
                 return self::SKIP_UNKNOWN_FIELD;
             }
-            if (str_ends_with($sub, 'Image')) {
+            if (str_ends_with($rest, 'Image')) {
                 return self::SKIP_UNSUPPORTED;
             }
-            return ['element' => $element, 'kind' => 'seo', 'handle' => $handle, 'seoKey' => $sub, 'current' => $seo[$column]];
+            return ['element' => $element, 'kind' => 'seo', 'handle' => $handle, 'seoKey' => $rest, 'current' => $seo["$handle.$rest"]];
+        }
+
+        // Hyper link text
+        if ($export->isHyperLinks($value)) {
+            $text = $export->hyperLinkText($value);
+            if ($text === null) {
+                return self::SKIP_UNSUPPORTED;
+            }
+            return ['element' => $element, 'kind' => 'hyper', 'handle' => $handle, 'current' => $text];
         }
 
         if ($value instanceof ElementQueryInterface || $value instanceof ElementCollection || $value instanceof ElementInterface) {
             return self::SKIP_UNSUPPORTED;
         }
-        if (!$export->isTextual($field, $value)) {
-            return self::SKIP_UNSUPPORTED;
+
+        $raw = $this->rawText($value);
+        if ($raw === null) {
+            if (!$export->isTextual($field, $value)) {
+                return self::SKIP_UNSUPPORTED;
+            }
+            $raw = '';
         }
 
-        return ['element' => $element, 'kind' => 'field', 'handle' => $handle, 'current' => $value === null ? '' : (string)$value];
+        // Text segment of a rich text field
+        if ($segment !== null) {
+            $segments = $export->segmenter()->segments($raw);
+            if (!isset($segments[$segment - 1])) {
+                return self::SKIP_MISSING_SEGMENT;
+            }
+            return ['element' => $element, 'kind' => 'segment', 'handle' => $handle, 'segment' => $segment, 'current' => $segments[$segment - 1]];
+        }
+
+        return ['element' => $element, 'kind' => 'field', 'handle' => $handle, 'current' => $raw];
+    }
+
+    /**
+     * The raw stored text of a text-like value (HTML for rich text), or null when it isn't text.
+     */
+    protected function rawText(mixed $value): ?string
+    {
+        if ($value === null) {
+            return '';
+        }
+        if (is_string($value)) {
+            return $value;
+        }
+        if (Plugin::getInstance()->export->isCkeditorData($value)) {
+            return (string)$value->getRawContent();
+        }
+        if (is_object($value) && method_exists($value, 'getRawContent')) {
+            return (string)$value->getRawContent();
+        }
+        if (is_object($value) && method_exists($value, '__toString') && Plugin::getInstance()->export->isTextual(null, $value)) {
+            return (string)$value;
+        }
+        return null;
     }
 
     protected function fieldByHandle(ElementInterface $element, string $handle): ?FieldInterface
@@ -431,15 +499,18 @@ class Import extends Component
         return null;
     }
 
-    protected function nestedElement(ElementInterface $owner, string $handle, int $n, ?int $nestedId): ?ElementInterface
+    protected function nestedElement(ElementInterface $owner, string $handle, int $n, ?string $type, ?int $nestedId): ?ElementInterface
     {
         if (!$this->fieldByHandle($owner, $handle)) {
             return null;
         }
+        $export = Plugin::getInstance()->export;
         $value = $owner->getFieldValue($handle);
         $elements = [];
         if ($value instanceof ElementQueryInterface || $value instanceof ElementCollection) {
-            $elements = $value->all();
+            $elements = array_values($value->all());
+        } elseif ($export->isCkeditorData($value)) {
+            $elements = $export->ckeditorEntries($value);
         }
 
         if ($nestedId) {
@@ -451,7 +522,18 @@ class Import extends Component
             return Craft::$app->getElements()->getElementById($nestedId, null, $owner->siteId);
         }
 
-        return $elements[$n - 1] ?? null;
+        $nested = $elements[$n - 1] ?? null;
+        if ($nested && $type !== null && method_exists($nested, 'getType')) {
+            try {
+                $actual = $nested->getType()->handle ?? null;
+            } catch (Throwable) {
+                $actual = null;
+            }
+            if ($actual !== null && $actual !== $type) {
+                return null; // the block at this position is of another type in this language
+            }
+        }
+        return $nested;
     }
 
     // -------------------------------------------------------------------------
@@ -476,7 +558,31 @@ class Import extends Component
                 $this->setSeoValue($model, $change['seoKey'], $new);
                 $element->setFieldValue($change['handle'], $model);
                 return;
+
+            case 'hyper':
+                $links = $element->getFieldValue($change['handle']);
+                $link = method_exists($links, 'first') ? $links->first() : null;
+                if ($link) {
+                    $link->linkText = $new;
+                    $element->setFieldValue($change['handle'], $links);
+                }
+                return;
         }
+    }
+
+    /**
+     * Replaces text segments (0-based index => text) in a rich text field.
+     *
+     * @param array<int, string> $replacements
+     */
+    protected function setSegments(ElementInterface $element, string $handle, array $replacements): void
+    {
+        $raw = $this->rawText($element->getFieldValue($handle));
+        if ($raw === null) {
+            return;
+        }
+        $html = Plugin::getInstance()->export->segmenter()->replace($raw, $replacements);
+        $element->setFieldValue($handle, $html);
     }
 
     protected function setSeoValue(mixed $model, string $key, string $value): void

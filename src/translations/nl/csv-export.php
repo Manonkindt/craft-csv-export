@@ -99,4 +99,5 @@ return [
     '{count} entries do not exist in this language and are skipped: {ids}' => '{count} entries bestaan niet in deze taal en worden overgeslagen: {ids}',
     '{rows} rows, {changes} texts to import.' => '{rows} rijen, {changes} teksten om te importeren.',
     '… and {count} more.' => '… en nog {count}.',
+    'Text segment does not exist in this language' => 'Tekstsegment bestaat niet in deze taal',
 ];

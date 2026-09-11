@@ -82,7 +82,7 @@ class Export extends Component
     {
         $ids = array_values(array_unique(array_map(fn(Entry $e) => $e->id, $entries)));
         if (!$ids) {
-            return [['id'], []];
+            return [['id'], [], ['id' => 'ID']];
         }
 
         $siteEntries = Entry::find()
@@ -92,7 +92,85 @@ class Export extends Component
             ->fixedOrder()
             ->all();
 
-        return $this->buildTable($siteEntries, null, ['translation' => true]);
+        [$columns, $rows] = $this->buildTable($siteEntries, null, ['translation' => true]);
+
+        return [$columns, $rows, $this->translationLabels($columns)];
+    }
+
+    /**
+     * Human-readable labels for translation columns (field names, block type names),
+     * keyed by column key. Call after building the table.
+     *
+     * @param string[] $columns
+     * @return array<string, string>
+     */
+    public function translationLabels(array $columns): array
+    {
+        // Count segments per base key so single-segment fields don't get a number
+        $segmentCounts = [];
+        foreach ($columns as $key) {
+            if (($pos = strrpos($key, '#')) !== false) {
+                $base = substr($key, 0, $pos);
+                $segmentCounts[$base] = ($segmentCounts[$base] ?? 0) + 1;
+            }
+        }
+
+        $build = function(string $key, bool $withPositions) use ($segmentCounts): string {
+            $meta = $this->labelMeta[$key] ?? null;
+            if (!$meta) {
+                return $key;
+            }
+            $parts = $meta['parts'];
+            $field = array_pop($parts); // last part is the field (or title)
+            $types = [];
+            foreach ($parts as $part) {
+                $types[] = $withPositions && isset($part['position']) ? $part['name'] . ' ' . $part['position'] : $part['name'];
+            }
+            $label = implode(' › ', $types);
+            // "Buttons Buttons" (block type and field with the same name) → "Buttons"
+            $lastType = $parts ? end($parts)['name'] : null;
+            if ($lastType === null || strcasecmp($lastType, $field['name']) !== 0) {
+                $label = trim($label . ' ' . $field['name']);
+            }
+            if (!empty($meta['segment']) && ($segmentCounts[$meta['base']] ?? 0) > 1) {
+                $label .= ' (' . $meta['segment'] . ')';
+            }
+            return $label;
+        };
+
+        // Columns whose name path (block type names + field name) occurs at more than one
+        // block position get the positions in their label, e.g. "Tekstblok 1 Titel" / "Tekstblok 3 Titel"
+        $chainsByPath = [];
+        foreach ($columns as $key) {
+            $meta = $this->labelMeta[$key] ?? null;
+            if (!$meta) {
+                continue;
+            }
+            $path = implode('/', array_column($meta['parts'], 'name'));
+            $chain = implode('.', array_map(fn($p) => $p['position'] ?? '', $meta['parts']));
+            $chainsByPath[$path][$chain] = true;
+        }
+
+        $labels = [];
+        foreach ($columns as $key) {
+            $meta = $this->labelMeta[$key] ?? null;
+            $path = $meta ? implode('/', array_column($meta['parts'], 'name')) : '';
+            $labels[$key] = $build($key, $meta && count($chainsByPath[$path] ?? []) > 1);
+        }
+        return $labels;
+    }
+
+    /**
+     * @var array<string, array{parts: array<int, array{name: string, position?: int}>, segment?: int|null, base: string}>
+     */
+    protected array $labelMeta = [
+        'id' => ['parts' => [['name' => 'ID']], 'segment' => null, 'base' => 'id'],
+    ];
+
+    protected function registerLabel(string $key, array $parts, ?int $segment = null): void
+    {
+        $base = $segment !== null ? substr($key, 0, strrpos($key, '#')) : $key;
+        $this->labelMeta[$key] = ['parts' => $parts, 'segment' => $segment, 'base' => $base];
     }
 
     /**
@@ -111,40 +189,33 @@ class Export extends Component
             $row['id'] = (string)$entry->id;
             if ($entry->getIsTitleTranslatable()) {
                 $row['title'] = (string)$entry->title;
+                $this->registerLabel('title', [['name' => Craft::t('app', 'Title')]]);
             }
-        } else {
-            foreach ($settings->metaColumns as $attribute) {
-                $row[$attribute] = $this->metaValue($entry, $attribute, $settings);
-            }
+            return $row + $this->translationColumns($entry, '', [], 0, $fieldHandles);
+        }
+
+        foreach ($settings->metaColumns as $attribute) {
+            $row[$attribute] = $this->metaValue($entry, $attribute, $settings);
         }
 
         foreach ($this->customFields($entry) as $field) {
             if ($fieldHandles !== null && !in_array($field->handle, $fieldHandles, true)) {
                 continue;
             }
-            $label = $translation ? $field->handle : $this->columnLabel($field, $settings);
+            $label = $this->columnLabel($field, $settings);
             $value = $entry->getFieldValue($field->handle);
-            $columnsMode = $translation || $settings->matrixMode === Settings::MATRIX_MODE_COLUMNS;
-
-            // In translation mode, nested elements (Matrix, Neo, Content Block) are always
-            // descended into: their own fields decide what is translatable. Other fields
-            // must be translatable themselves.
-            $isNestedValue = $value instanceof ElementInterface
-                || (($value instanceof ElementQueryInterface || $value instanceof ElementCollection) && $this->isNestedList($this->nestedElements($value)));
-            if ($translation && !$isNestedValue && !$field->getIsTranslatable($entry)) {
-                continue;
-            }
+            $columnsMode = $settings->matrixMode === Settings::MATRIX_MODE_COLUMNS;
 
             // Content Block: a single nested element
             if ($columnsMode && $field instanceof ContentBlockField && $value instanceof ElementInterface) {
-                $row += $this->nestedColumns($value, $label, $settings, false, $options);
+                $row += $this->nestedColumns($value, $label, $settings, false);
                 continue;
             }
 
             // SEO plugins (SEO Fields, SEOmatic, Ether SEO): split into title/description/social columns
             $seoColumns = $this->seoColumns($value, $label);
             if ($seoColumns !== null) {
-                $row += $translation ? $this->translatableSeoColumns($seoColumns) : $seoColumns;
+                $row += $seoColumns;
                 continue;
             }
 
@@ -153,22 +224,11 @@ class Export extends Component
                 $elements = $this->nestedElements($value);
                 if ($columnsMode && $this->isNestedList($elements)) {
                     foreach ($elements as $i => $nested) {
-                        $prefix = sprintf('%s[%d]', $label, $i + 1);
-                        if ($translation) {
-                            $row["$prefix.id"] = (string)$nested->id;
-                        }
-                        $row += $this->nestedColumns($nested, $prefix, $settings, !$translation, $options);
+                        $row += $this->nestedColumns($nested, sprintf('%s[%d]', $label, $i + 1), $settings, true);
                     }
                     continue;
                 }
-                if ($translation) {
-                    continue; // relations can't be translated
-                }
                 $row[$label] = $this->formatElements($elements, $field, $settings);
-                continue;
-            }
-
-            if ($translation && !$this->isTextual($field, $value)) {
                 continue;
             }
 
@@ -176,6 +236,204 @@ class Export extends Component
         }
 
         return $row;
+    }
+
+    /**
+     * Translation columns for an element: only translatable text, descending into
+     * Matrix/Neo blocks, Content Blocks and entries nested in CKEditor fields.
+     *
+     * Keys: `field`, `field#2` (2nd text segment of a rich text field),
+     * `blocks[2:textBlock].field` (field of the 2nd block, of type textBlock),
+     * `seo.metaTitle`. Labels (block type names, field names) are registered alongside.
+     *
+     * @param array<int, array{name: string, position?: int}> $labelParts Label parts of the parent chain
+     * @param string[]|null $fieldHandles Only for the top level
+     * @return array<string, string>
+     */
+    protected function translationColumns(ElementInterface $element, string $prefix, array $labelParts, int $depth, ?array $fieldHandles = null): array
+    {
+        $columns = [];
+        if ($depth > 3) {
+            return $columns;
+        }
+
+        foreach ($this->customFields($element) as $field) {
+            if ($depth === 0 && $fieldHandles !== null && !in_array($field->handle, $fieldHandles, true)) {
+                continue;
+            }
+            $key = $prefix === '' ? $field->handle : "$prefix.{$field->handle}";
+            $parts = [...$labelParts, ['name' => Craft::t('site', $field->name)]];
+            $value = $element->getFieldValue($field->handle);
+
+            // Content Block: single nested element, its fields decide
+            if ($value instanceof ElementInterface && $field instanceof ContentBlockField) {
+                $columns += $this->translationColumns($value, $key, $parts, $depth + 1);
+                continue;
+            }
+
+            // Matrix / Neo blocks: descend regardless of the Matrix field's own translation method
+            if ($value instanceof ElementQueryInterface || $value instanceof ElementCollection) {
+                $elements = $this->nestedElements($value);
+                if ($this->isNestedList($elements)) {
+                    $columns += $this->nestedTranslationColumns($elements, $key, $labelParts, $depth);
+                }
+                continue; // relations can't be translated
+            }
+
+            if (!$field->getIsTranslatable($element)) {
+                continue;
+            }
+
+            // SEO plugins
+            $seoColumns = $this->seoColumns($value, $key);
+            if ($seoColumns !== null) {
+                foreach ($this->translatableSeoColumns($seoColumns) as $seoKey => $seoValue) {
+                    $columns[$seoKey] = $seoValue;
+                    $sub = substr($seoKey, strrpos($seoKey, '.') + 1);
+                    $this->registerLabel($seoKey, [...$parts, ['name' => $this->humanize($sub)]]);
+                }
+                continue;
+            }
+
+            // Hyper link field: the link text
+            if ($this->isHyperLinks($value)) {
+                $text = $this->hyperLinkText($value);
+                if ($text !== null) {
+                    $columns[$key] = $text;
+                    $this->registerLabel($key, $parts);
+                }
+                continue;
+            }
+
+            // CKEditor: text segments + entries nested in the text
+            if ($this->isCkeditorData($value)) {
+                $columns += $this->segmentColumns($value->getRawContent(), $key, $parts);
+                $nested = $this->ckeditorEntries($value);
+                if ($nested) {
+                    $columns += $this->nestedTranslationColumns($nested, $key, $labelParts, $depth);
+                }
+                continue;
+            }
+
+            if (!$this->isTextual($field, $value)) {
+                continue;
+            }
+
+            $string = $value === null ? '' : (string)$value;
+            if (HtmlSegmenter::hasTags($string)) {
+                $columns += $this->segmentColumns($string, $key, $parts);
+            } else {
+                $columns[$key] = $string;
+                $this->registerLabel($key, $parts);
+            }
+        }
+
+        return $columns;
+    }
+
+    /**
+     * Columns for a list of nested elements: `prefix[n:type].…`
+     *
+     * @param ElementInterface[] $elements
+     * @param array<int, array{name: string, position?: int}> $labelParts
+     * @return array<string, string>
+     */
+    protected function nestedTranslationColumns(array $elements, string $prefix, array $labelParts, int $depth): array
+    {
+        $columns = [];
+        foreach (array_values($elements) as $i => $nested) {
+            $position = $i + 1;
+            $typeHandle = $this->nestedTypeHandle($nested) ?? 'block';
+            $nestedPrefix = sprintf('%s[%d:%s]', $prefix, $position, $typeHandle);
+            $parts = [...$labelParts, ['name' => $this->nestedTypeName($nested) ?? $typeHandle, 'position' => $position]];
+
+            if ($this->nestedHasTitle($nested) && $nested->getIsTitleTranslatable()) {
+                $columns["$nestedPrefix.title"] = (string)$nested->title;
+                $this->registerLabel("$nestedPrefix.title", [...$parts, ['name' => Craft::t('app', 'Title')]]);
+            }
+            $columns += $this->translationColumns($nested, $nestedPrefix, $parts, $depth + 1);
+        }
+        return $columns;
+    }
+
+    /**
+     * One column per text segment of an HTML string: `key#1`, `key#2`, …
+     *
+     * @param array<int, array{name: string, position?: int}> $parts
+     * @return array<string, string>
+     */
+    protected function segmentColumns(string $html, string $key, array $parts): array
+    {
+        $columns = [];
+        foreach ($this->segmenter()->segments($html) as $i => $segment) {
+            $segmentKey = sprintf('%s#%d', $key, $i + 1);
+            $columns[$segmentKey] = $segment;
+            $this->registerLabel($segmentKey, $parts, $i + 1);
+        }
+        return $columns;
+    }
+
+    public function segmenter(): HtmlSegmenter
+    {
+        return $this->segmenter ??= new HtmlSegmenter();
+    }
+
+    protected ?HtmlSegmenter $segmenter = null;
+
+    public function isCkeditorData(mixed $value): bool
+    {
+        return is_object($value) && is_a($value, 'craft\\ckeditor\\data\\FieldData');
+    }
+
+    /**
+     * Entries embedded in a CKEditor field value, in document order (disabled ones included).
+     *
+     * @return ElementInterface[]
+     */
+    public function ckeditorEntries(object $fieldData): array
+    {
+        $entries = [];
+        foreach ($fieldData->getChunks(false) as $chunk) {
+            if (is_a($chunk, 'craft\\ckeditor\\data\\Entry')) {
+                $entry = $chunk->getEntry();
+                if ($entry) {
+                    $entries[] = $entry;
+                }
+            }
+        }
+        return $entries;
+    }
+
+    public function isHyperLinks(mixed $value): bool
+    {
+        return is_object($value) && is_a($value, 'verbb\\hyper\\models\\LinkCollection');
+    }
+
+    public function hyperLinkText(object $links): ?string
+    {
+        $link = method_exists($links, 'first') ? $links->first() : null;
+        if (!$link) {
+            return null;
+        }
+        return (string)($link->linkText ?? '');
+    }
+
+    protected function nestedTypeName(ElementInterface $nested): ?string
+    {
+        if (!method_exists($nested, 'getType')) {
+            return null;
+        }
+        try {
+            $type = $nested->getType();
+        } catch (\Throwable) {
+            return null;
+        }
+        return is_object($type) && isset($type->name) ? Craft::t('site', (string)$type->name) : null;
+    }
+
+    protected function humanize(string $key): string
+    {
+        return ucfirst(strtolower(trim(preg_replace('/(?<!^)[A-Z]/', ' $0', $key))));
     }
 
     /**
@@ -269,6 +527,16 @@ class Export extends Component
 
         if ($value instanceof OptionData) {
             return (string)$value->value;
+        }
+
+        if ($this->isHyperLinks($value)) {
+            $links = [];
+            foreach ($value as $link) {
+                $url = method_exists($link, 'getUrl') ? (string)$link->getUrl() : '';
+                $text = (string)($link->linkText ?? '');
+                $links[] = $text !== '' && $url !== '' ? "$text ($url)" : ($url ?: $text);
+            }
+            return implode($settings->multiValueSeparator, array_filter($links));
         }
 
         // Matrix / Neo / Content Block (when not flattened to columns) and relation fields
@@ -408,9 +676,8 @@ class Export extends Component
      * @param array{translation?: bool} $options
      * @return array<string, string>
      */
-    protected function nestedColumns(ElementInterface $nested, string $prefix, Settings $settings, bool $withType, array $options = []): array
+    protected function nestedColumns(ElementInterface $nested, string $prefix, Settings $settings, bool $withType): array
     {
-        $translation = !empty($options['translation']);
         $columns = [];
 
         if ($withType) {
@@ -420,30 +687,18 @@ class Export extends Component
             }
         }
 
-        if ($this->nestedHasTitle($nested) && (!$translation || $nested->getIsTitleTranslatable())) {
+        if ($this->nestedHasTitle($nested)) {
             $columns["$prefix.title"] = (string)$nested->title;
         }
 
         foreach ($this->customFields($nested) as $field) {
-            if ($translation && !$field->getIsTranslatable($nested)) {
-                continue;
-            }
-            $label = $translation ? $field->handle : $this->columnLabel($field, $settings);
+            $label = $this->columnLabel($field, $settings);
             $value = $nested->getFieldValue($field->handle);
 
             $seoColumns = $this->seoColumns($value, "$prefix.$label");
             if ($seoColumns !== null) {
-                $columns += $translation ? $this->translatableSeoColumns($seoColumns) : $seoColumns;
+                $columns += $seoColumns;
                 continue;
-            }
-
-            if ($translation) {
-                if ($value instanceof ElementQueryInterface || $value instanceof ElementCollection || $value instanceof ElementInterface) {
-                    continue; // nested-in-nested and relations are not part of the translation table
-                }
-                if (!$this->isTextual($field, $value)) {
-                    continue;
-                }
             }
 
             // Nested Matrix inside Matrix: fall back to readable text to keep the table sane

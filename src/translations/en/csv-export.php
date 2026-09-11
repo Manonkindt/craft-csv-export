@@ -99,4 +99,5 @@ return [
     '{count} entries do not exist in this language and are skipped: {ids}' => '{count} entries do not exist in this language and are skipped: {ids}',
     '{rows} rows, {changes} texts to import.' => '{rows} rows, {changes} texts to import.',
     '… and {count} more.' => '… and {count} more.',
+    'Text segment does not exist in this language' => 'Text segment does not exist in this language',
 ];

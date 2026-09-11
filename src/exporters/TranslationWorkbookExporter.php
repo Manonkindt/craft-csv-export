@@ -49,10 +49,10 @@ class TranslationWorkbookExporter extends ElementExporter
         $this->writeReadMe($spreadsheet->getActiveSheet(), $sourceSite, $sites);
 
         foreach ($sites as $site) {
-            [$columns, $rows] = $export->buildTranslationTable($entries, $site->id);
+            [$columns, $rows, $labels] = $export->buildTranslationTable($entries, $site->id);
             $sheet = $spreadsheet->createSheet();
             $sheet->setTitle($this->sheetTitle($site));
-            $this->writeTable($sheet, $columns, $rows);
+            $this->writeTable($sheet, $columns, $rows, $labels);
         }
 
         $spreadsheet->setActiveSheetIndex(0);
@@ -112,36 +112,48 @@ class TranslationWorkbookExporter extends ElementExporter
     }
 
     /**
+     * Row 1: technical column keys (hidden, used by the import).
+     * Row 2: readable labels (field and block type names) for the translator.
+     * Row 3+: one row per entry.
+     *
      * @param string[] $columns
      * @param array<int, array<string, string>> $rows
+     * @param array<string, string> $labels key => label
      */
-    protected function writeTable(Worksheet $sheet, array $columns, array $rows): void
+    protected function writeTable(Worksheet $sheet, array $columns, array $rows, array $labels): void
     {
         foreach ($columns as $c => $column) {
             $sheet->setCellValueExplicit([$c + 1, 1], $column, DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit([$c + 1, 2], $labels[$column] ?? $column, DataType::TYPE_STRING);
         }
         foreach ($rows as $r => $row) {
             $c = 0;
             foreach ($row as $value) {
-                $sheet->setCellValueExplicit([++$c, $r + 2], (string)$value, DataType::TYPE_STRING);
+                $sheet->setCellValueExplicit([++$c, $r + 3], (string)$value, DataType::TYPE_STRING);
             }
         }
 
         $lastColumn = max(1, count($columns));
-        $sheet->getStyle([1, 1, $lastColumn, 1])->applyFromArray([
+        $lastRow = count($rows) + 2;
+
+        // Technical key row: hidden, small and grey in case someone unhides it
+        $sheet->getRowDimension(1)->setVisible(false);
+        $sheet->getStyle([1, 1, $lastColumn, 1])->getFont()->setSize(8)->getColor()->setRGB('9CA3AF');
+
+        // Label row
+        $sheet->getStyle([1, 2, $lastColumn, 2])->applyFromArray([
             'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
             'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '1F2937']],
         ]);
         // The id column must not be edited: grey it out
-        $sheet->getStyle([1, 2, 1, max(2, count($rows) + 1)])->applyFromArray([
-            'font' => ['color' => ['rgb' => '9CA3AF']],
-        ]);
-        $sheet->freezePane('B2');
+        $sheet->getStyle([1, 3, 1, max(3, $lastRow)])->getFont()->getColor()->setRGB('9CA3AF');
+
+        $sheet->freezePane('B3');
         foreach (range(1, $lastColumn) as $c) {
             $sheet->getColumnDimensionByColumn($c)->setWidth(40);
         }
         $sheet->getColumnDimensionByColumn(1)->setWidth(10);
-        $sheet->getStyle([1, 1, $lastColumn, count($rows) + 1])->getAlignment()->setWrapText(true)->setVertical('top');
+        $sheet->getStyle([1, 1, $lastColumn, $lastRow])->getAlignment()->setWrapText(true)->setVertical('top');
     }
 
     /**

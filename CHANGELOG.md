@@ -1,5 +1,16 @@
 # Release Notes for Translation CSV Export
 
+## 1.1.0 - 2026-09-11
+
+### Added
+- Rich text is exported as **one column per text segment without HTML tags**: headings, paragraphs and styled spans each get a cell; lines of the same style separated by `<br>` stay together. On import the texts are put back into the existing HTML structure.
+- Entries embedded in CKEditor fields (buttons, columns, …) are exported and imported like blocks, nested as deep as needed.
+- Hyper link fields: the link text is exported and imported.
+- Readable column labels built from block type and field names (e.g. "Tekstblok Titel"); the technical keys moved to a hidden first row.
+
+### Changed
+- Block columns are keyed by position and block type (`blocks[2:textBlock].field`); the `[n].id` columns are gone. Workbooks exported with 1.0.x can still be imported.
+
 ## 1.0.1 - 2026-09-09
 
 ### Fixed
