@@ -6,6 +6,7 @@ use Craft;
 use craft\console\Controller;
 use craft\elements\Entry;
 use craft\helpers\Console;
+use manonkindt\csvexport\exporters\TranslationDocumentExporter;
 use manonkindt\csvexport\exporters\TranslationWorkbookExporter;
 use manonkindt\csvexport\Plugin;
 use yii\console\ExitCode;
@@ -40,12 +41,15 @@ class ExportController extends Controller
     /** @var string|null File to write to (defaults to stdout) */
     public ?string $output = null;
 
-    /** @var bool Export a translation workbook (.xlsx, one sheet per language) instead of a CSV */
+    /** @var bool Export translations instead of a flat CSV (see --format) */
     public bool $translations = false;
+
+    /** @var string With --translations: xlsx (workbook, one sheet per language) or docx (Word, source | translation) */
+    public string $format = 'xlsx';
 
     public function options($actionID): array
     {
-        return array_merge(parent::options($actionID), ['section', 'site', 'status', 'fields', 'limit', 'output', 'translations']);
+        return array_merge(parent::options($actionID), ['section', 'site', 'status', 'fields', 'limit', 'output', 'translations', 'format']);
     }
 
     public function optionAliases(): array
@@ -93,7 +97,7 @@ class ExportController extends Controller
         }
 
         if ($this->translations) {
-            $exporter = new TranslationWorkbookExporter();
+            $exporter = $this->format === 'docx' ? new TranslationDocumentExporter() : new TranslationWorkbookExporter();
             $exporter->setElementType(Entry::class);
             $content = $exporter->export($query);
             $count = (int)$query->count();

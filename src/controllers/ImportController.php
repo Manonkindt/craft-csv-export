@@ -37,13 +37,13 @@ class ImportController extends Controller
         $file = UploadedFile::getInstanceByName('file');
 
         if (!$file || $file->getHasError()) {
-            $this->setFailFlash(Craft::t('csv-export', 'Please choose an .xlsx or .csv file.'));
+            $this->setFailFlash(Craft::t('csv-export', 'Please choose an .xlsx, .docx or .csv file.'));
             return $this->redirect($utilityUrl);
         }
 
         $ext = strtolower($file->getExtension());
-        if (!in_array($ext, ['xlsx', 'csv'], true)) {
-            $this->setFailFlash(Craft::t('csv-export', 'Only .xlsx and .csv files are supported.'));
+        if (!in_array($ext, ['xlsx', 'csv', 'docx'], true)) {
+            $this->setFailFlash(Craft::t('csv-export', 'Only .xlsx, .docx and .csv files are supported.'));
             return $this->redirect($utilityUrl);
         }
 

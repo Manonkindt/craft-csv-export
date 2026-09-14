@@ -47,7 +47,7 @@ class ImportController extends Controller
     public function actionIndex(): int
     {
         if (!$this->file || !is_file($this->file)) {
-            $this->stderr("The --file option must point to an existing .xlsx or .csv file.\n", Console::FG_RED);
+            $this->stderr("The --file option must point to an existing .xlsx, .docx or .csv file.\n", Console::FG_RED);
             return ExitCode::USAGE;
         }
 

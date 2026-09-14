@@ -81,6 +81,17 @@ class TranslationWorkbookExporter extends ElementExporter
      */
     protected function sitesFor(array $entries, Site $sourceSite): array
     {
+        return self::sitesForEntries($entries, $sourceSite);
+    }
+
+    /**
+     * Returns the sites the entries live in, source site first.
+     *
+     * @param Entry[] $entries
+     * @return Site[]
+     */
+    public static function sitesForEntries(array $entries, Site $sourceSite): array
+    {
         $siteIds = [$sourceSite->id => true];
         foreach ($entries as $entry) {
             $section = $entry->getSection();

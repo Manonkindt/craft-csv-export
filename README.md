@@ -23,9 +23,12 @@ php craft plugin/install csv-export
 
 ### 1. Export
 
-Go to **Entries**, filter the entries you want translated and click **Export…** at the bottom of the list. Choose the export type **Translations (Excel, one sheet per language)**.
+Go to **Entries**, filter the entries you want translated and click **Export…** at the bottom of the list. Two translation export types are available:
 
-You get an `.xlsx` workbook with:
+- **Translations (Word, source | translation)** — a `.docx` document per target language with the source texts on the left and an empty column on the right for the translator. Grey rows mark the page and the block, a small caption above each text names the field. Fields that are already translated are prefilled. Most translation agencies prefer this format.
+- **Translations (Excel, one sheet per language)** — an `.xlsx` workbook, handy when you want all languages side by side or want to filter and sort.
+
+Both can be imported again. The Excel workbook contains:
 
 - a **READ ME** sheet with instructions for the translator, in English followed by Dutch, French and German;
 - **one sheet per site**, named after the site handle (`nl`, `fr`, `en`, …). The first sheet is the source language. Every sheet has the same rows (one per entry) and the same columns.
@@ -56,7 +59,7 @@ Go to **Utilities → CSV Import**, or click **Import translations…** next to 
 
 The preview lists, per language, every text that will be written with its current and new value, plus what is skipped and why. Nothing is saved until you confirm.
 
-A single-language `.csv` (for example from the flat export below) can be imported too; pick its language in the form.
+The Word document works the same way: hidden markers in the left column tell the import which entry and field each row belongs to, so the translator only types in the right column. A single-language `.csv` (for example from the flat export below) can be imported too; pick its language in the form.
 
 ### Safe by default
 
@@ -98,8 +101,9 @@ How values are flattened:
 # Flat CSV
 php craft csv-export/export --section=requests --site=default --status=all --output=requests.csv
 
-# Translation workbook
+# Translation workbook (Excel) or document (Word)
 php craft csv-export/export --section=news --translations --output=news-translations.xlsx
+php craft csv-export/export --section=news --translations --format=docx --output=news-translations.docx
 
 # Import: preview, then save
 php craft csv-export/import --file=news-translations.xlsx --source=nl

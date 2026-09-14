@@ -167,6 +167,17 @@ class Export extends Component
         'id' => ['parts' => [['name' => 'ID']], 'segment' => null, 'base' => 'id'],
     ];
 
+    /**
+     * Label metadata of the translation columns built so far (parts with block type
+     * names/positions and the field name, plus the segment number).
+     *
+     * @return array<string, array{parts: array<int, array{name: string, position?: int}>, segment?: int|null, base: string}>
+     */
+    public function getLabelMeta(): array
+    {
+        return $this->labelMeta;
+    }
+
     protected function registerLabel(string $key, array $parts, ?int $segment = null): void
     {
         $base = $segment !== null ? substr($key, 0, strrpos($key, '#')) : $key;

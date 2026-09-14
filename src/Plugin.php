@@ -23,6 +23,7 @@ use craft\helpers\UrlHelper;
 use craft\services\Utilities;
 use craft\web\View;
 use manonkindt\csvexport\exporters\FlatCsvExporter;
+use manonkindt\csvexport\exporters\TranslationDocumentExporter;
 use manonkindt\csvexport\exporters\TranslationWorkbookExporter;
 use manonkindt\csvexport\models\Settings;
 use manonkindt\csvexport\services\Export;
@@ -71,6 +72,7 @@ class Plugin extends BasePlugin
             static function(RegisterElementExportersEvent $event) {
                 $event->exporters[] = FlatCsvExporter::class;
                 $event->exporters[] = TranslationWorkbookExporter::class;
+                $event->exporters[] = TranslationDocumentExporter::class;
             }
         );
 

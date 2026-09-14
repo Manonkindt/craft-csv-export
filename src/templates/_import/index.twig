@@ -22,10 +22,10 @@
 
     {{ forms.field({
         label: 'File'|t('csv-export'),
-        instructions: 'An .xlsx workbook from the “Translations” export (one sheet per language) or a .csv file for a single language.'|t('csv-export'),
+        instructions: 'An .xlsx workbook or .docx document from the “Translations” exports, or a .csv file for a single language.'|t('csv-export'),
         id: 'file',
         required: true,
-    }, '<input type="file" id="file" name="file" accept=".xlsx,.csv" required>') }}
+    }, '<input type="file" id="file" name="file" accept=".xlsx,.docx,.csv" required>') }}
 
     {{ forms.selectField({
         label: 'Source language'|t('csv-export'),

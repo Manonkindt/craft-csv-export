@@ -1,8 +1,9 @@
 # Release Notes for Translation CSV Export
 
-## 1.1.0 - 2026-09-11
+## 1.1.0 - 2026-09-14
 
 ### Added
+- **Translations (Word, source | translation)** export type: a `.docx` with the source texts on the left, an empty column on the right, grey rows per page and block. Importable like the Excel workbook.
 - Rich text is exported as **one column per text segment without HTML tags**: headings, paragraphs and styled spans each get a cell; lines of the same style separated by `<br>` stay together. On import the texts are put back into the existing HTML structure.
 - Entries embedded in CKEditor fields (buttons, columns, …) are exported and imported like blocks, nested as deep as needed.
 - Hyper link fields: the link text is exported and imported.

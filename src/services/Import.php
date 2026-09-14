@@ -199,6 +199,9 @@ class Import extends Component
      */
     protected function readSheets(string $filePath, string $ext): array
     {
+        if ($ext === 'docx') {
+            return $this->readDocx($filePath);
+        }
         if ($ext === 'csv') {
             $reader = new Csv();
             $reader->setInputEncoding(Csv::GUESS_ENCODING);
@@ -219,6 +222,121 @@ class Import extends Component
         $spreadsheet->disconnectWorksheets();
 
         return $sheets;
+    }
+
+    /**
+     * Reads a Word document made by the "Translations (Word)" export: every table becomes a
+     * sheet named after the target site handle, with one row per entry and one column per key.
+     * The keys come from hidden runs in the left column; the translations from the right column.
+     *
+     * @return array<int, array{title: string, rows: array<int, array<int, mixed>>}>
+     */
+    protected function readDocx(string $filePath): array
+    {
+        $zip = new \ZipArchive();
+        if ($zip->open($filePath) !== true) {
+            throw new \RuntimeException('Could not open the Word document.');
+        }
+        $xml = $zip->getFromName('word/document.xml');
+        $zip->close();
+        if ($xml === false) {
+            throw new \RuntimeException('The Word document has no content.');
+        }
+
+        $doc = new \DOMDocument();
+        $doc->loadXML($xml, LIBXML_NONET);
+        $xpath = new \DOMXPath($doc);
+        $xpath->registerNamespace('w', 'http://schemas.openxmlformats.org/wordprocessingml/2006/main');
+
+        $sheets = [];
+        foreach ($xpath->query('//w:tbl') as $table) {
+            $site = null;
+            $entries = []; // id => [key => text]
+            $keys = [];
+
+            foreach ($xpath->query('./w:tr', $table) as $tr) {
+                $cells = $xpath->query('./w:tc', $tr);
+                if ($cells->length === 0) {
+                    continue;
+                }
+                $left = $cells->item(0);
+                $meta = $this->docxMeta($xpath, $left);
+                if (isset($meta['site'])) {
+                    $site = $meta['site'];
+                    continue;
+                }
+                if (!isset($meta['key']) || !isset($meta['id']) || $cells->length < 2) {
+                    continue; // group row or unknown row
+                }
+                $text = $this->docxCellText($xpath, $cells->item(1));
+                $entries[(int)$meta['id']][$meta['key']] = $text;
+                $keys[$meta['key']] = true;
+            }
+
+            if ($site === null || !$entries) {
+                continue;
+            }
+            $header = array_merge(['id'], array_keys($keys));
+            $rows = [$header];
+            foreach ($entries as $id => $values) {
+                $row = [(string)$id];
+                foreach (array_keys($keys) as $key) {
+                    $row[] = $values[$key] ?? '';
+                }
+                $rows[] = $row;
+            }
+            $sheets[] = ['title' => $site, 'rows' => $rows];
+        }
+
+        return $sheets;
+    }
+
+    /**
+     * Metadata from hidden runs ("csvx:id=14;key=blokken[1:hero].tekst#1").
+     *
+     * @return array<string, string>
+     */
+    protected function docxMeta(\DOMXPath $xpath, \DOMNode $cell): array
+    {
+        $meta = [];
+        foreach ($xpath->query('.//w:r[w:rPr/w:vanish]/w:t', $cell) as $t) {
+            $text = trim($t->textContent);
+            if (!str_starts_with($text, 'csvx:')) {
+                continue;
+            }
+            foreach (explode(';', substr($text, 5)) as $pair) {
+                [$k, $v] = array_pad(explode('=', $pair, 2), 2, '');
+                $meta[$k] = $v;
+            }
+        }
+        return $meta;
+    }
+
+    /**
+     * Visible text of a cell: paragraphs and line breaks become "\n", hidden runs are skipped.
+     */
+    protected function docxCellText(\DOMXPath $xpath, \DOMNode $cell): string
+    {
+        $paragraphs = [];
+        foreach ($xpath->query('./w:p', $cell) as $p) {
+            $text = '';
+            foreach ($xpath->query('.//w:r', $p) as $r) {
+                if ($xpath->query('./w:rPr/w:vanish', $r)->length) {
+                    continue;
+                }
+                foreach ($r->childNodes as $child) {
+                    if ($child->localName === 't') {
+                        $text .= $child->textContent;
+                    } elseif ($child->localName === 'br') {
+                        $text .= "\n";
+                    } elseif ($child->localName === 'tab') {
+                        $text .= "\t";
+                    }
+                }
+            }
+            $paragraphs[] = $text;
+        }
+        return trim(implode("\n", $paragraphs));
     }
 
     protected function guessDelimiter(string $filePath): string
