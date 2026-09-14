@@ -21,6 +21,9 @@ class WordDocument
     /** @var string[] body XML fragments */
     private array $body = [];
 
+    /** @var array<int, string> hyperlink relationship id => URL */
+    private array $hyperlinks = [];
+
     /** A4 landscape, 2 cm margins → usable width in twips */
     private int $pageWidth = 16838;
     private int $pageHeight = 11906;
@@ -128,15 +131,101 @@ class WordDocument
 
     // -------------------------------------------------------------------------
 
+    /**
+     * Text with simple inline HTML (<strong>, <em>, <u>, <code>, <a href>, <br>) as real
+     * Word formatting: bold, italic, underline, monospace and hyperlinks. Line breaks
+     * become paragraphs.
+     */
     protected function textParagraphs(string $text): string
     {
         $text = str_replace(["\r\n", "\r"], "\n", $text);
-        $paragraphs = explode("\n", $text);
         $xml = '';
-        foreach ($paragraphs as $line) {
-            $xml .= $this->paragraph($this->run($line), ['after' => 0]);
+        foreach (explode("\n", $text) as $line) {
+            $xml .= $this->paragraph($this->richRuns($line), ['after' => 0]);
         }
         return $xml ?: $this->paragraph('');
+    }
+
+    /**
+     * Converts one line of simple HTML into runs (and w:hyperlink elements).
+     */
+    protected function richRuns(string $html): string
+    {
+        if (!preg_match('/<[a-z][^>]*>/i', $html)) {
+            return $this->run(html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        }
+
+        $doc = new \DOMDocument();
+        $previous = libxml_use_internal_errors(true);
+        $doc->loadHTML('<?xml encoding="UTF-8"><div id="r">' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD | LIBXML_NONET);
+        libxml_clear_errors();
+        libxml_use_internal_errors($previous);
+        $root = $doc->getElementById('r');
+        if (!$root) {
+            return $this->run(strip_tags($html));
+        }
+        return $this->nodesToRuns(iterator_to_array($root->childNodes), []);
+    }
+
+    /**
+     * @param \DOMNode[] $nodes
+     * @param array{bold?: bool, italic?: bool, underline?: bool, code?: bool} $style
+     */
+    protected function nodesToRuns(array $nodes, array $style): string
+    {
+        $xml = '';
+        foreach ($nodes as $node) {
+            if ($node instanceof \DOMText) {
+                $xml .= $this->run($node->nodeValue, $style);
+                continue;
+            }
+            if (!$node instanceof \DOMElement) {
+                continue;
+            }
+            $tag = strtolower($node->tagName);
+            $children = iterator_to_array($node->childNodes);
+            switch ($tag) {
+                case 'br':
+                    $xml .= '<w:r><w:br/></w:r>';
+                    break;
+                case 'strong':
+                case 'b':
+                    $xml .= $this->nodesToRuns($children, $style + ['bold' => true]);
+                    break;
+                case 'em':
+                case 'i':
+                    $xml .= $this->nodesToRuns($children, $style + ['italic' => true]);
+                    break;
+                case 'u':
+                    $xml .= $this->nodesToRuns($children, $style + ['underline' => true]);
+                    break;
+                case 'code':
+                    $xml .= $this->nodesToRuns($children, $style + ['code' => true]);
+                    break;
+                case 'a':
+                    $href = trim((string)$node->getAttribute('href'));
+                    if ($href === '') {
+                        $xml .= $this->nodesToRuns($children, $style);
+                        break;
+                    }
+                    $rid = $this->hyperlinkId($href);
+                    $xml .= '<w:hyperlink r:id="rId' . $rid . '" w:history="1">' . $this->nodesToRuns($children, $style + ['link' => true]) . '</w:hyperlink>';
+                    break;
+                default:
+                    $xml .= $this->nodesToRuns($children, $style);
+            }
+        }
+        return $xml;
+    }
+
+    protected function hyperlinkId(string $url): int
+    {
+        $id = array_search($url, $this->hyperlinks, true);
+        if ($id === false) {
+            $id = 100 + count($this->hyperlinks);
+            $this->hyperlinks[$id] = $url;
+        }
+        return $id;
     }
 
     protected function cell(int $width, string $content, ?string $fill = null, int $span = 1): string
@@ -171,6 +260,15 @@ class WordDocument
         }
         if (!empty($style['italic'])) {
             $pr .= '<w:i/>';
+        }
+        if (!empty($style['underline'])) {
+            $pr .= '<w:u w:val="single"/>';
+        }
+        if (!empty($style['code'])) {
+            $pr .= '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/>';
+        }
+        if (!empty($style['link'])) {
+            $pr = '<w:rStyle w:val="Hyperlink"/>' . $pr;
         }
         if (!empty($style['color'])) {
             $pr .= '<w:color w:val="' . $style['color'] . '"/>';
@@ -224,6 +322,7 @@ class WordDocument
             . '<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri" w:eastAsia="Calibri"/><w:sz w:val="20"/><w:szCs w:val="20"/><w:lang w:val="en-US"/></w:rPr></w:rPrDefault>'
             . '<w:pPrDefault><w:pPr><w:spacing w:after="60" w:line="264" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>'
             . '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>'
+            . '<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr></w:style>'
             . '<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:tblPr><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>'
             . '</w:styles>';
     }
@@ -248,12 +347,31 @@ class WordDocument
             . '</Relationships>';
     }
 
+    protected function hyperlinkRels(): string
+    {
+        $xml = '';
+        foreach ($this->hyperlinks as $id => $url) {
+            $xml .= '<Relationship Id="rId' . $id . '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="' . $this->esc($this->uri($url)) . '" TargetMode="External"/>';
+        }
+        return $xml;
+    }
+
+    /**
+     * Percent-encodes characters that aren't allowed in a URI (Word rejects the file otherwise),
+     * e.g. the braces of a Craft reference tag. Already-encoded sequences are kept.
+     */
+    protected function uri(string $url): string
+    {
+        return preg_replace_callback('/[^A-Za-z0-9\-._~:\/?#\[\]@!$&\'()*+,;=%]/u', fn($m) => rawurlencode($m[0]), $url) ?? $url;
+    }
+
     protected function documentRelsXml(): string
     {
         return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
             . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
             . '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>'
+            . $this->hyperlinkRels()
             . '</Relationships>';
     }
 }

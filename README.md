@@ -25,7 +25,7 @@ php craft plugin/install csv-export
 
 Go to **Entries**, filter the entries you want translated and click **Export…** at the bottom of the list. Two translation export types are available:
 
-- **Translations (Word, source | translation)** — a `.docx` document per target language with the source texts on the left and an empty column on the right for the translator. Grey rows mark the page and the block, a small caption above each text names the field. Fields that are already translated are prefilled. Most translation agencies prefer this format.
+- **Translations (Word, source | translation)** — a `.docx` document with, per page, a heading and a table: the source texts on the left and an empty column on the right for the translator. Grey rows mark the blocks, a small caption above each text names the field. Links, bold and italic appear as real Word formatting and hyperlinks, not as HTML tags; on import they are turned back into HTML and links get their original attributes back. Fields that are already translated are prefilled. Most translation agencies prefer this format.
 - **Translations (Excel, one sheet per language)** — an `.xlsx` workbook, handy when you want all languages side by side or want to filter and sort.
 
 Both can be imported again. The Excel workbook contains:

@@ -238,6 +238,7 @@ class Import extends Component
             throw new \RuntimeException('Could not open the Word document.');
         }
         $xml = $zip->getFromName('word/document.xml');
+        $relsXml = $zip->getFromName('word/_rels/document.xml.rels');
         $zip->close();
         if ($xml === false) {
             throw new \RuntimeException('The Word document has no content.');
@@ -247,6 +248,19 @@ class Import extends Component
         $doc->loadXML($xml, LIBXML_NONET);
         $xpath = new \DOMXPath($doc);
         $xpath->registerNamespace('w', 'http://schemas.openxmlformats.org/wordprocessingml/2006/main');
+        $xpath->registerNamespace('r', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships');
+
+        // Hyperlink targets (rId => URL)
+        $this->docxLinks = [];
+        if ($relsXml) {
+            $rels = new \DOMDocument();
+            $rels->loadXML($relsXml, LIBXML_NONET);
+            foreach ($rels->getElementsByTagName('Relationship') as $rel) {
+                if (str_ends_with((string)$rel->getAttribute('Type'), '/hyperlink')) {
+                    $this->docxLinks[$rel->getAttribute('Id')] = $rel->getAttribute('Target');
+                }
+            }
+        }
 
         // Tables of the same target site (one per page) are merged into one sheet
         $bySite = []; // site handle => ['entries' => id => [key => text], 'keys' => [key => true]]
@@ -321,31 +335,107 @@ class Import extends Component
         return $meta;
     }
 
+    /** @var array<string, string> hyperlink relationship id => URL of the document being read */
+    protected array $docxLinks = [];
+
     /**
-     * Visible text of a cell: paragraphs and line breaks become "\n", hidden runs are skipped.
+     * Visible text of a cell. Paragraphs and line breaks become "\n", hidden runs are
+     * skipped, and Word formatting is turned back into simple HTML: bold → <strong>,
+     * italic → <em>, underline → <u>, hyperlinks → <a href="…">.
      */
     protected function docxCellText(\DOMXPath $xpath, \DOMNode $cell): string
     {
         $paragraphs = [];
         foreach ($xpath->query('./w:p', $cell) as $p) {
-            $text = '';
-            foreach ($xpath->query('.//w:r', $p) as $r) {
-                if ($xpath->query('./w:rPr/w:vanish', $r)->length) {
-                    continue;
-                }
-                foreach ($r->childNodes as $child) {
-                    if ($child->localName === 't') {
-                        $text .= $child->textContent;
-                    } elseif ($child->localName === 'br') {
-                        $text .= "\n";
-                    } elseif ($child->localName === 'tab') {
-                        $text .= "\t";
-                    }
-                }
-            }
-            $paragraphs[] = $text;
+            $paragraphs[] = $this->docxInline($xpath, $p);
         }
         return trim(implode("\n", $paragraphs));
+    }
+
+    /**
+     * Runs (and hyperlinks) of a paragraph as text with simple HTML.
+     */
+    protected function docxInline(\DOMXPath $xpath, \DOMNode $paragraph): string
+    {
+        $html = '';
+        $open = []; // currently open formatting tags in order
+        $close = function() use (&$html, &$open) {
+            while ($open) {
+                $html .= '</' . array_pop($open) . '>';
+            }
+        };
+
+        foreach ($xpath->query('./w:r | ./w:hyperlink | ./w:ins/w:r', $paragraph) as $node) {
+            if ($node->localName === 'hyperlink') {
+                $close();
+                $rid = $node->getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+                $url = $this->docxLinks[$rid] ?? null;
+                $inner = '';
+                $innerOpen = [];
+                foreach ($xpath->query('./w:r', $node) as $r) {
+                    $inner .= $this->docxRun($xpath, $r, $innerOpen, false);
+                }
+                while ($innerOpen) {
+                    $inner .= '</' . array_pop($innerOpen) . '>';
+                }
+                $html .= $url !== null ? '<a href="' . htmlspecialchars($url, ENT_QUOTES, 'UTF-8') . '">' . $inner . '</a>' : $inner;
+                continue;
+            }
+            $html .= $this->docxRun($xpath, $node, $open, true);
+        }
+        $close();
+
+        return $html;
+    }
+
+    /**
+     * One run as (escaped) text, opening/closing formatting tags as the style changes.
+     *
+     * @param string[] $open
+     */
+    protected function docxRun(\DOMXPath $xpath, \DOMNode $run, array &$open, bool $trackStyle): string
+    {
+        if ($xpath->query('./w:rPr/w:vanish', $run)->length) {
+            return '';
+        }
+        $wanted = [];
+        if ($xpath->query('./w:rPr/w:b[not(@w:val="0") and not(@w:val="false")]', $run)->length) {
+            $wanted[] = 'strong';
+        }
+        if ($xpath->query('./w:rPr/w:i[not(@w:val="0") and not(@w:val="false")]', $run)->length) {
+            $wanted[] = 'em';
+        }
+        // Explicit underline only (a hyperlink's underline comes from its style, not from w:u)
+        if ($xpath->query('./w:rPr/w:u[not(@w:val="none")]', $run)->length) {
+            $wanted[] = 'u';
+        }
+
+        $text = '';
+        foreach ($run->childNodes as $child) {
+            if ($child->localName === 't') {
+                $text .= $child->textContent;
+            } elseif ($child->localName === 'br') {
+                $text .= "\n";
+            } elseif ($child->localName === 'tab') {
+                $text .= "\t";
+            }
+        }
+        if ($text === '') {
+            return '';
+        }
+
+        $html = '';
+        if ($open !== $wanted) {
+            while ($open) {
+                $html .= '</' . array_pop($open) . '>';
+            }
+            foreach ($wanted as $tag) {
+                $html .= "<$tag>";
+                $open[] = $tag;
+            }
+        }
+        // Only escape when the cell actually carries formatting; plain text stays plain
+        return $html . ($wanted || $open ? htmlspecialchars($text, ENT_NOQUOTES, 'UTF-8') : $text);
     }
 
     protected function guessDelimiter(string $filePath): string

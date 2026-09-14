@@ -3,7 +3,7 @@
 ## 1.1.0 - 2026-09-14
 
 ### Added
-- **Translations (Word, source | translation)** export type: a `.docx` with the source texts on the left, an empty column on the right, grey rows per page and block. Importable like the Excel workbook.
+- **Translations (Word, source | translation)** export type: a `.docx` with a heading and table per page, the source texts on the left and an empty column on the right, grey rows per block. Links, bold and italic are real Word formatting; the import converts them back to HTML and restores the original link attributes. Importable like the Excel workbook.
 - Rich text is exported as **one column per text segment without HTML tags**: headings, paragraphs and styled spans each get a cell; lines of the same style separated by `<br>` stay together. On import the texts are put back into the existing HTML structure.
 - Entries embedded in CKEditor fields (buttons, columns, …) are exported and imported like blocks, nested as deep as needed.
 - Hyper link fields: the link text is exported and imported.

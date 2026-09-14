@@ -82,11 +82,38 @@ class HtmlSegmenter
 
     // -------------------------------------------------------------------------
 
+    /** @var array<string, string> placeholder => original href value (see load()) */
+    private array $hrefMap = [];
+
+    /**
+     * Replaces href values with placeholders before parsing: libxml percent-encodes
+     * characters like {, } and | when serialising, which would break Craft reference
+     * tags such as {entry:12@1:url}. save() and nodesToText() put the originals back.
+     */
+    protected function protectHrefs(string $html): string
+    {
+        return preg_replace_callback('/(\shref\s*=\s*)(["\'])(.*?)\2/is', function(array $m) {
+            $token = 'csvxhref' . count($this->hrefMap) . 'x';
+            $this->hrefMap[$token] = $m[3];
+            return $m[1] . $m[2] . $token . $m[2];
+        }, $html) ?? $html;
+    }
+
+    protected function restoreHrefs(string $html): string
+    {
+        if (!$this->hrefMap) {
+            return $html;
+        }
+        return strtr($html, $this->hrefMap);
+    }
+
     /**
      * @return array{0: DOMDocument, 1: DOMElement}
      */
     protected function load(string $html): array
     {
+        $this->hrefMap = [];
+        $html = $this->protectHrefs($html);
         $doc = new DOMDocument('1.0', 'UTF-8');
         $previous = libxml_use_internal_errors(true);
         $doc->loadHTML(
@@ -115,7 +142,7 @@ class HtmlSegmenter
         foreach ($root->childNodes as $child) {
             $html .= $doc->saveHTML($child);
         }
-        return $html;
+        return $this->restoreHrefs($html);
     }
 
     /**
@@ -314,7 +341,7 @@ class HtmlSegmenter
     /**
      * @param DOMNode[] $nodes
      */
-    protected function nodesToText(array $nodes): string
+    protected function nodesToText(array $nodes, bool $top = true): string
     {
         $text = '';
         foreach ($nodes as $node) {
@@ -323,15 +350,55 @@ class HtmlSegmenter
             } elseif ($node instanceof DOMElement) {
                 if (strtolower($node->tagName) === 'br') {
                     $text .= "\n";
+                } elseif (strtolower($node->tagName) === 'span' && trim((string)$node->getAttribute('class')) === '') {
+                    // Classless span: just its content (wrapTextInSpans() restores it on import)
+                    $text .= $this->nodesToText(iterator_to_array($node->childNodes), false);
                 } else {
-                    $inner = $node->ownerDocument->saveHTML($node);
+                    $inner = $this->restoreHrefs($node->ownerDocument->saveHTML($this->simplified($node)));
                     $text .= preg_replace('/<br\s*\/?>/i', "\n", $inner);
                 }
             }
         }
+        if (!$top) {
+            return $text;
+        }
         // Collapse whitespace runs inside lines, keep the line breaks
         $lines = array_map(fn($l) => self::trim(preg_replace('/[ \t\r\f\x{00A0}]+/u', ' ', $l)), explode("\n", $text));
         return implode("\n", $lines);
+    }
+
+    /**
+     * A copy of a formatting element the translator can read: classless <span> wrappers
+     * are unwrapped and only the href of links is kept. The original attributes are
+     * restored on import by matching the href.
+     */
+    protected function simplified(DOMElement $el): DOMElement
+    {
+        $clone = $el->cloneNode(true);
+        $this->simplifyInPlace($clone);
+        return $clone;
+    }
+
+    protected function simplifyInPlace(DOMElement $el): void
+    {
+        // Unwrap classless spans among the children
+        foreach (iterator_to_array($el->childNodes) as $child) {
+            if ($child instanceof DOMElement) {
+                $this->simplifyInPlace($child);
+                if (strtolower($child->tagName) === 'span' && trim((string)$child->getAttribute('class')) === '') {
+                    while ($child->firstChild) {
+                        $el->insertBefore($child->firstChild, $child);
+                    }
+                    $el->removeChild($child);
+                }
+            }
+        }
+        $keep = strtolower($el->tagName) === 'a' ? ['href'] : [];
+        foreach (iterator_to_array($el->attributes) as $attr) {
+            if (!in_array($attr->name, $keep, true)) {
+                $el->removeAttribute($attr->name);
+            }
+        }
     }
 
     /**
@@ -370,7 +437,7 @@ class HtmlSegmenter
      */
     protected function setContainerContent(DOMDocument $doc, DOMElement|array $container, string $text): void
     {
-        $fragmentHtml = str_replace("\n", '<br>', $this->escapeText($text));
+        $fragmentHtml = $this->protectHrefs(str_replace("\n", '<br>', $this->escapeText($text)));
         $fragment = $doc->createDocumentFragment();
         $previous = libxml_use_internal_errors(true);
         $ok = $fragment->appendXML($this->toXmlFragment($fragmentHtml));
@@ -383,20 +450,198 @@ class HtmlSegmenter
 
         if ($container instanceof DOMElement) {
             $target = $this->innerTarget($container);
+            $originals = $this->collectAnchors($target);
+            $wrapper = $this->singleAnchor($target);
+            $spanWrapped = $this->textIsSpanWrapped($target);
             while ($target->firstChild) {
                 $target->removeChild($target->firstChild);
             }
             $target->appendChild($fragment);
+            $this->restoreAnchors($target, $originals, $wrapper);
+            if ($spanWrapped) {
+                $this->wrapTextInSpans($target);
+            }
             return;
         }
 
         // Bare run: replace the first node with the fragment, drop the rest
         $first = $container[0];
         $parent = $first->parentNode;
-        $parent->insertBefore($fragment, $first);
+        $originals = [];
+        foreach ($container as $node) {
+            if ($node instanceof DOMElement) {
+                $originals += $this->collectAnchors($node, true);
+            }
+        }
+        $marker = $doc->createComment('csvx');
+        $parent->insertBefore($marker, $first);
+        $parent->insertBefore($fragment, $marker);
         foreach ($container as $node) {
             $node->parentNode?->removeChild($node);
         }
+        $this->restoreAnchors($parent, $originals, null);
+        $marker->parentNode?->removeChild($marker);
+    }
+
+    /**
+     * True when every piece of text directly in the element sat inside a classless <span>
+     * (a common CKEditor artefact); the replacement then gets the same wrappers so the
+     * markup stays identical apart from the text.
+     */
+    protected function textIsSpanWrapped(DOMElement $el): bool
+    {
+        $spans = 0;
+        foreach ($el->childNodes as $child) {
+            if ($child instanceof DOMText) {
+                if (self::trim($child->nodeValue) !== '') {
+                    return false;
+                }
+                continue;
+            }
+            if ($child instanceof DOMElement && strtolower($child->tagName) === 'span' && trim((string)$child->getAttribute('class')) === '') {
+                $spans++;
+            }
+        }
+        return $spans > 0;
+    }
+
+    protected function wrapTextInSpans(DOMElement $el): void
+    {
+        foreach (iterator_to_array($el->childNodes) as $child) {
+            if ($child instanceof DOMText && self::trim($child->nodeValue) !== '') {
+                $span = $el->ownerDocument->createElement('span');
+                $el->replaceChild($span, $child);
+                $span->appendChild($child);
+            }
+        }
+    }
+
+    /**
+     * Original <a> elements inside an element, keyed by href.
+     *
+     * @return array<string, DOMElement>
+     */
+    protected function collectAnchors(DOMElement $el, bool $includeSelf = false): array
+    {
+        $anchors = [];
+        if ($includeSelf && strtolower($el->tagName) === 'a') {
+            $anchors[$this->hrefKey($el->getAttribute('href'))] = $el->cloneNode(true);
+        }
+        foreach ($el->getElementsByTagName('a') as $a) {
+            $anchors[$this->hrefKey($a->getAttribute('href'))] = $a->cloneNode(true);
+        }
+        return $anchors;
+    }
+
+    /**
+     * Comparison key for hrefs: placeholders resolved, percent-encoding and whitespace ignored,
+     * so a link that went through Word (which encodes { } |) still matches its original.
+     */
+    protected function hrefKey(string $href): string
+    {
+        $href = $this->hrefMap[$href] ?? $href;
+        return trim(rawurldecode($href));
+    }
+
+    /**
+     * When the element's only content is one link (e.g. an address, phone or e-mail),
+     * returns a clone of that link so a translation without the link can be re-wrapped.
+     */
+    protected function singleAnchor(DOMElement $el): ?DOMElement
+    {
+        $only = null;
+        foreach ($el->childNodes as $child) {
+            if ($child instanceof DOMText && self::trim($child->nodeValue) === '') {
+                continue;
+            }
+            if ($only !== null) {
+                return null;
+            }
+            $only = $child;
+        }
+        return $only instanceof DOMElement && strtolower($only->tagName) === 'a' ? $only->cloneNode(true) : null;
+    }
+
+    /**
+     * Gives the new links their original attributes (target, rel, class, …) and inner
+     * <span> wrapper back, matched by href. If the translation lost the link entirely
+     * while the original was a single link around everything, wraps it again.
+     *
+     * @param array<string, DOMElement> $originals
+     */
+    protected function restoreAnchors(DOMElement $parent, array $originals, ?DOMElement $wrapper): void
+    {
+        $newAnchors = iterator_to_array($parent->getElementsByTagName('a'));
+
+        if (!$newAnchors && $wrapper !== null) {
+            $anchor = $wrapper->cloneNode(false);
+            $inner = $this->innerSpanTemplate($wrapper);
+            $host = $anchor;
+            if ($inner !== null) {
+                $host = $inner->cloneNode(false);
+                $anchor->appendChild($host);
+            }
+            while ($parent->firstChild) {
+                $host->appendChild($parent->firstChild);
+            }
+            $parent->appendChild($anchor);
+            return;
+        }
+
+        foreach ($newAnchors as $a) {
+            $original = $originals[$this->hrefKey($a->getAttribute('href'))] ?? null;
+            if (!$original) {
+                continue;
+            }
+            foreach ($original->attributes as $attr) {
+                // The original href wins (exact value, e.g. a Craft reference tag)
+                if ($attr->name === 'href' || !$a->hasAttribute($attr->name)) {
+                    $a->setAttribute($attr->name, $attr->value);
+                }
+            }
+            $inner = $this->innerSpanTemplate($original);
+            if ($inner !== null && !$this->hasSingleSpanChild($a, $inner)) {
+                $span = $inner->cloneNode(false);
+                while ($a->firstChild) {
+                    $span->appendChild($a->firstChild);
+                }
+                $a->appendChild($span);
+            }
+        }
+    }
+
+    /**
+     * The single inline element that wrapped a link's text in the original markup
+     * (a classless <span>, or <u>/<strong>/<em> around everything), if any.
+     */
+    protected function innerSpanTemplate(DOMElement $anchor): ?DOMElement
+    {
+        $only = null;
+        foreach ($anchor->childNodes as $child) {
+            if ($child instanceof DOMText && self::trim($child->nodeValue) === '') {
+                continue;
+            }
+            if ($only !== null) {
+                return null;
+            }
+            $only = $child;
+        }
+        if (!$only instanceof DOMElement) {
+            return null;
+        }
+        $tag = strtolower($only->tagName);
+        $isPlainSpan = $tag === 'span' && trim((string)$only->getAttribute('class')) === '';
+        return $isPlainSpan || in_array($tag, ['u', 'strong', 'em', 'b', 'i'], true) ? $only : null;
+    }
+
+    /** True when the (translated) link already contains an element wrapper of that tag. */
+    protected function hasSingleSpanChild(DOMElement $el, ?DOMElement $template = null): bool
+    {
+        if ($el->childNodes->length !== 1 || !$el->firstChild instanceof DOMElement) {
+            return false;
+        }
+        $tag = strtolower($el->firstChild->tagName);
+        return $template === null ? $tag === 'span' : $tag === strtolower($template->tagName);
     }
 
     /**
