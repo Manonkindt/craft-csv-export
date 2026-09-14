@@ -41,6 +41,11 @@ class WordDocument
         $this->body[] = $this->paragraph($this->run($text, ['size' => 24, 'color' => '404040']), ['after' => 120]);
     }
 
+    public function heading(string $text): void
+    {
+        $this->body[] = '<w:p><w:pPr><w:keepNext/><w:spacing w:before="360" w:after="120"/></w:pPr>' . $this->run($text, ['bold' => true, 'size' => 26]) . '</w:p>';
+    }
+
     public function text(string $text, array $style = []): void
     {
         $this->body[] = $this->paragraph($this->run($text, $style + ['size' => 20]), ['after' => 160]);

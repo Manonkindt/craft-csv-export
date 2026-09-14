@@ -248,7 +248,8 @@ class Import extends Component
         $xpath = new \DOMXPath($doc);
         $xpath->registerNamespace('w', 'http://schemas.openxmlformats.org/wordprocessingml/2006/main');
 
-        $sheets = [];
+        // Tables of the same target site (one per page) are merged into one sheet
+        $bySite = []; // site handle => ['entries' => id => [key => text], 'keys' => [key => true]]
         foreach ($xpath->query('//w:tbl') as $table) {
             $site = null;
             $entries = []; // id => [key => text]
@@ -276,16 +277,24 @@ class Import extends Component
             if ($site === null || !$entries) {
                 continue;
             }
-            $header = array_merge(['id'], array_keys($keys));
-            $rows = [$header];
+            $bySite[$site]['keys'] = ($bySite[$site]['keys'] ?? []) + $keys;
             foreach ($entries as $id => $values) {
+                $bySite[$site]['entries'][$id] = ($bySite[$site]['entries'][$id] ?? []) + $values;
+            }
+        }
+
+        $sheets = [];
+        foreach ($bySite as $site => $data) {
+            $keyList = array_keys($data['keys']);
+            $rows = [array_merge(['id'], $keyList)];
+            foreach ($data['entries'] as $id => $values) {
                 $row = [(string)$id];
-                foreach (array_keys($keys) as $key) {
+                foreach ($keyList as $key) {
                     $row[] = $values[$key] ?? '';
                 }
                 $rows[] = $row;
             }
-            $sheets[] = ['title' => $site, 'rows' => $rows];
+            $sheets[] = ['title' => (string)$site, 'rows' => $rows];
         }
 
         return $sheets;

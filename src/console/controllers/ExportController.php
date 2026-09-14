@@ -101,6 +101,9 @@ class ExportController extends Controller
             $exporter->setElementType(Entry::class);
             $content = $exporter->export($query);
             $count = (int)$query->count();
+            if ($query->limit) {
+                $count = min($count, (int)$query->limit);
+            }
         } else {
             $fieldHandles = $this->fields ? array_filter(array_map('trim', explode(',', $this->fields))) : null;
             $export = Plugin::getInstance()->export;

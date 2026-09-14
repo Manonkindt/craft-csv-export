@@ -97,24 +97,21 @@ class TranslationDocumentExporter extends ElementExporter
                 $targetById[(int)$row['id']] = $row;
             }
 
-            $rows = [[
+            $headerRow = [
                 'type' => 'header',
                 'cells' => [$this->siteLabel($sourceSite), $this->siteLabel($targetSite)],
                 'hidden' => self::META_PREFIX . 'site=' . $targetSite->handle . ';source=' . $sourceSite->handle,
-            ]];
+            ];
 
+            // One heading and one table per page (entry)
             foreach ($entries as $entry) {
                 $source = $sourceById[$entry->id] ?? null;
                 if (!$source) {
                     continue;
                 }
                 $target = $targetById[$entry->id] ?? [];
-                $rows[] = [
-                    'type' => 'group',
-                    'text' => (string)$entry->title,
-                    'fill' => WordDocument::COLOR_ENTRY,
-                    'hidden' => self::META_PREFIX . 'id=' . $entry->id,
-                ];
+                $doc->heading((string)$entry->title);
+                $rows = [$headerRow];
 
                 $currentBlock = null;
                 foreach ($sourceColumns as $key) {
@@ -155,9 +152,9 @@ class TranslationDocumentExporter extends ElementExporter
                         'hidden' => self::META_PREFIX . 'id=' . $entry->id . ';key=' . $key,
                     ];
                 }
-            }
 
-            $doc->table($rows);
+                $doc->table($rows);
+            }
         }
 
         return $doc->toString();
