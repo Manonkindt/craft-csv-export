@@ -130,6 +130,10 @@ The translation workbook always uses field handles, ids and one column per neste
 
 The control panel texts are available in English, Dutch, French and German. Add another language by copying `src/translations/nl/csv-export.php`.
 
+## Security
+
+Found a security issue? Please report it privately to web@manonkindt.be. See [SECURITY.md](SECURITY.md) for the full disclosure policy.
+
 ## License
 
 This plugin is licensed for sale in the Craft Plugin Store under the [Craft License](https://craftcms.github.io/license/). Copyright © 2026 Manon Kindt.
