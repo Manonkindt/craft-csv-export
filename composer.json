@@ -27,7 +27,7 @@
     "require": {
         "php": "^8.2",
         "craftcms/cms": "^5.9.0",
-        "phpoffice/phpspreadsheet": "^5.3",
+        "phpoffice/phpspreadsheet": "^5.10",
         "moneyphp/money": "^4.0"
     },
     "minimum-stability": "dev",

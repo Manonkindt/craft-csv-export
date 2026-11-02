@@ -1,5 +1,13 @@
 # Release Notes for Translation CSV Export
 
+## 1.1.1 - 2026-11-02
+
+### Security
+- Require `phpoffice/phpspreadsheet` ^5.10. Versions up to 5.9.0 are affected by XML external entity and denial-of-service issues in the spreadsheet readers (GHSA-rxj4-h86g-25gc, GHSA-3x94-m842-937c, GHSA-j2w7-387v-m2rq, GHSA-2phh-27fw-q4gc). The plugin parses uploaded `.xlsx` files on import, so updating is recommended for every site with the import utility enabled. Craft CMS itself still allows older versions; this release makes Composer update the library when the plugin is updated.
+
+### Added
+- `SECURITY.md` with the coordinated vulnerability disclosure policy.
+
 ## 1.1.0 - 2026-09-14
 
 ### Added
