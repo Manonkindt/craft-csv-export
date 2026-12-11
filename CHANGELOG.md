@@ -1,5 +1,13 @@
 # Release Notes for Translation CSV Export
 
+## 1.1.2 - 2026-12-11
+
+### Security
+- Require `phpoffice/phpspreadsheet` ^5.11. Since 5.11.0 the Xlsx reader also checks the metadata of encrypted workbooks for DOCTYPE and entity declarations before parsing it, like every other XML part of an uploaded file.
+
+### Changed
+- The developer name shown in the control panel is now Studio Point Black.
+
 ## 1.1.1 - 2026-11-02
 
 ### Security
