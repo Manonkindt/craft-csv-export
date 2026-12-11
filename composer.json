@@ -49,7 +49,7 @@
     "extra": {
         "name": "Translation CSV Export",
         "handle": "csv-export",
-        "developer": "Manon Kindt",
+        "developer": "Studio Point Black",
         "developerUrl": "https://github.com/Manonkindt",
         "documentationUrl": "https://github.com/Manonkindt/craft-csv-export/blob/main/README.md",
         "changelogUrl": "https://raw.githubusercontent.com/Manonkindt/craft-csv-export/main/CHANGELOG.md",
